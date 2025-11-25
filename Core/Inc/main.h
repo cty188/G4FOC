@@ -25,6 +25,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Exported macro ------------------------------------------------------------*/
+#ifndef LOCAL_CAN_ID
+#define LOCAL_CAN_ID 0x01
+#endif
+
+// 位置上报的CAN ID（默认复用本机ID，如需区分可修改）
+#ifndef POS_TX_ID
+#define POS_TX_ID 0x00
+#endif
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32g4xx_hal.h"
@@ -61,7 +70,11 @@ void Error_Handler(void);
 #define MT6701_CS_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
-
+// LED0 引脚定义，默认使用 PC13
+#ifndef LED0_Pin
+#define LED0_Pin GPIO_PIN_13
+#define LED0_GPIO_Port GPIOC
+#endif
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

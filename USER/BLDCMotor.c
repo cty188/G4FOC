@@ -53,7 +53,7 @@ void Motor_init(void)
 	if(voltage_sensor_align > voltage_limit)
 		voltage_sensor_align = voltage_limit;
 	// 默认极对数
-	pole_pairs=7;
+	pole_pairs=11;
 	// 传感器方向未知
 	sensor_direction=UNKNOWN;
 
@@ -76,7 +76,7 @@ void Motor_initFOC(void)
 	// 更新轴角度，保证上电后速度为0
 	//sensor_direction=-1;
 	HAL_Delay(5);
-	shaft_angle = shaftAngle();// shaft angle
+//	shaft_angle = shaftAngle();// shaft angle
 	HAL_Delay(200);
 }
 /******************************************************************************/
@@ -146,10 +146,8 @@ int alignSensor(void)
 	setPhaseVoltage(voltage_sensor_align, 0,  _3PI_2);  //施加电压
 	HAL_Delay(1700);
 	zero_electric_angle = _normalizeAngle(_electricalAngle(sensor_direction*angleRead(), pole_pairs));
-	uart_printf(0);
 	uart_printf(zero_electric_angle*10000);
 	HAL_Delay(20);
-    
 	setPhaseVoltage(0, 0, 0); // 停止施加电压
 	HAL_Delay(200);
     

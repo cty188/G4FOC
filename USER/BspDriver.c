@@ -16,6 +16,8 @@ float speed = 0;           //传感器作差数据所得转速
 float filteredAngle = 0;   //经滤波得到的转子角度
 uint32_t lastRecvTime = 0; //上次收到CAN数据帧的时间
 Kalman angleFilter; //卡尔曼滤波结构体
+// 电机使能标志：0=失能(默认)，1=使能
+volatile uint8_t motor_enabled = 0;
 
 void Kalman_Init(Kalman* p,float T_Q,float T_R)
 {
@@ -41,66 +43,9 @@ float Kalman_Filter(Kalman* p,float dat)
 	return p->X_now;
 }
 
-void CAN_Init()
-{
-//	CAN_FilterTypeDef filter;
-//	filter.FilterActivation = ENABLE;
-//	filter.FilterMode = CAN_FILTERMODE_IDMASK;
-//	filter.FilterMode = CAN_FILTERMODE_IDMASK;
-//	filter.FilterScale = CAN_FILTERSCALE_32BIT;
-//	filter.FilterIdHigh = 0x0000;
-//	filter.FilterIdLow = 0x0000;
-//	filter.FilterMaskIdHigh = 0x0000;
-//	filter.FilterMaskIdLow = 0x0000;
-//	filter.FilterBank = 0;
-//	filter.FilterFIFOAssignment = CAN_RX_FIFO0;
-//	HAL_CAN_ConfigFilter(&hcan, &filter);
-//	HAL_CAN_Start(&hcan);
-//	HAL_CAN_ActivateNotification(&hcan, CAN_IT_RX_FIFO0_MSG_PENDING);
-}
-
-//发送一个反馈数据帧
-void CAN_SendState(float angle, float speed)
-{
-//	CAN_TxHeaderTypeDef header;
-//	header.StdId = motorID + 0x100;
-//	header.IDE = CAN_ID_STD;
-//	header.RTR = CAN_RTR_DATA;
-//	header.DLC = 8;
-//	
-//	uint8_t data[8];
-//	memcpy(data,&(int32_t){angle*1000},4); //角度数据放在前四个字节
-//	memcpy(&data[4],&(int16_t){speed*10},2); //转速数据放在第5-6字节
-//	
-//	uint32_t mailbox;
-//	HAL_CAN_AddTxMessage(&hcan, &header, data, &mailbox);
-}
-
-//CAN收到数据的中断回调
-void HAL_CAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
-{
-//	CAN_RxHeaderTypeDef header;
-//	uint8_t rxData[8];
-//	
-//	if(HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &header, rxData) != HAL_OK)
-//		return;
-//	
-//	if(header.StdId == 0x100 && motorID <= 4) //ID=1~4接收0x100数据帧
-//	{
-//		targetVotage = *(int16_t*)&rxData[(motorID-1)*2] / 1000.0f;
-//		lastRecvTime = HAL_GetTick();
-//	}
-//	else if(header.StdId == 0x200 && motorID > 4) //ID=5~8接收0x200数据帧
-//	{
-//		targetVotage = *(int16_t*)&rxData[(motorID-5)*2] / 1000.0f;
-//		lastRecvTime = HAL_GetTick();
-//	}
-}
-
 void SimpleFOC_Init()
 {
 //	MagneticSensor_Init(); //初始化磁传感器
-//	
 	voltage_power_supply=VOLT_SUPPLY; //设定FOC所需参数
 	voltage_limit=MAX_VOLT;
 	voltage_sensor_align=2;

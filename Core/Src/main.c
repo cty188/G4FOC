@@ -97,14 +97,22 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef* hadc)
   }
 }
 
-
-
+uint16_t tick_cnt = 0;
+float prev_angle = 0.0f;
+float vel = 0.0f;
+float delta = 0.0f;
 void SysTick_UserExec(void)
 {
-  static uint16_t tick_cnt = 0;
+  // 每2ms做一次角度与角速度更新与位置发送（分频到500Hz）
+  if ((HAL_GetTick() & 0x1) == 0)
+  {
+    delta = shaft_angle - prev_angle;
+    if (delta > _PI) delta -= _2PI; else if (delta < -_PI) delta += _2PI;
+    vel = delta / 0.002f; // rad/s
+    prev_angle = shaft_angle;
 
-  if(HAL_GetTick()%2)
-    ;//CAN_SendState(shaft_angle, speed);
+    UserCAN_SendPosition(POS_TX_ID, shaft_angle,vel);
+  }
 
   tick_cnt++;
   if(tick_cnt >= 500)
@@ -199,35 +207,66 @@ int main(void)
 	FOC_Speed_PID_Init(&speed_pid);
 	
   // 启动TIM2定时中断（如需要周期性控制可取消注释）
-  // HAL_TIM_Base_Start_IT(&htim2);
+  HAL_TIM_Base_Start_IT(&htim2);
 
   // 发送一次 CAN 测试字符串
-  CAN_Test_Send();
-
+//  CAN_Test_Send();
+  uint32_t lastTick = HAL_GetTick();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+		
 
-    
+    // CAN看门狗：若已使能且超过500ms未收到本机ID帧，自动失能
+    if (motor_enabled)
+    {
+      uint32_t now = HAL_GetTick();
+      if (now - lastRecvTime > 500)
+      {
+        motor_enabled = 0; // 超时失能
+      }
+    }
+//    if (HAL_GetTick() - lastTick >= 1) {
+//      lastTick = HAL_GetTick();
+//      // 锟斤拷锟斤拷系统锟斤拷锟斤拷锟斤拷锟斤拷锟斤拷锟?0.5Hz 锟斤拷锟斤拷锟斤拷锟脚号ｏ拷锟斤拷值 2.5锟斤拷锟斤拷围锟节ｏ拷[-10, 10]锟斤拷
+//      float t_s = (float)HAL_GetTick() * 0.001f;          // 锟斤拷前时锟戒（锟诫）
+//      const float freq_hz = 0.5f;                          // 频锟斤拷 0.5Hz锟斤拷锟斤拷锟斤拷 2s锟斤拷
+//      const float amp = 1.0f;                              // 锟斤拷锟?2.5 N锟斤拷m锟斤拷示锟斤拷锟斤拷
+//      const float bias = 0.0f;                             // 直锟斤拷偏锟斤拷 0
+//      float torq_sin = bias + amp * sinf(2.0f * 3.1415926f * freq_hz * t_s);
+			
+//		}
 		//angle = angleRead();
 		//uart_printf(angle);
 		//HAL_Delay(500);
-//		ADC_to_Current_Injected(adc1_currentlist);
-//		Clarke_Transf(adc1_currentlist,current_alpha_beta);
-//		Park_Transf(current_alpha_beta, electricalAngle(), current_dq_temp);
-//		uq_output = PID_Calc(&iq_pid, current_dq_temp[1], iq_target);  // Iq??PID????
-//		ud_output = PID_Calc(&id_pid, current_dq_temp[0], id_target);  // Id??PID????
-//		setTargetVotage(uq_output, ud_output); //?趨FOC???
-//		loopFOC(); //????FOC??
-    // 周期性发送测试帧（例如每500ms）
-    static uint32_t last_can_tick = 0;
-    if (HAL_GetTick() - last_can_tick >= 500)
+		//		ADC_to_Current_Injected(adc1_currentlist);
+		//		Clarke_Transf(adc1_currentlist,current_alpha_beta);
+		//		Park_Transf(current_alpha_beta, electricalAngle(), current_dq_temp);
+		//		uq_output = PID_Calc(&iq_pid, current_dq_temp[1], iq_target);  // Iq??PID????
+		//		ud_output = PID_Calc(&id_pid, current_dq_temp[0], id_target);  // Id??PID????
+		
+		
+    // 电机使能控制：失能则关闭三相输出，不执行FOC循环
+    if (motor_enabled)
     {
-      CAN_Test_Send();
-      last_can_tick = HAL_GetTick();
+      setTargetVotage(uq_output, ud_output);
+      loopFOC();
+      // 点亮 LED0 表示使能状态
+      HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_RESET);
+    }
+    else
+    {
+			uq_output = 0;ud_output=0;
+      setTargetVotage(0.0f, 0.0f);
+      __HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_1, 0);
+      __HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_2, 0);
+      __HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_3, 0);
+			shaft_angle = shaftAngle();// 轴角度
+      // 熄灭 LED0 表示失能状态
+      HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_SET);
     }
 		// uart_printf3f(current_dq_temp[0],current_dq_temp[1],electricalAngle());
     /* USER CODE END WHILE */

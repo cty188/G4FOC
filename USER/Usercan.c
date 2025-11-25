@@ -8,9 +8,48 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "BspDriver.h"
+#include "usart.h"      // 直接使用 huart1 发送调试信息
 // 可根据需要扩展：发送事件、统计计数等
 static volatile uint32_t g_can_rx_count = 0;
 static volatile uint32_t g_can_tx_count = 0;
+
+// 简易工具：串口打印一帧 CAN 数据
+static void usercan_uart_print_frame(const char* tag, uint32_t id, uint8_t len, const uint8_t* data)
+{
+	char buf[128];
+	int n = snprintf(buf, sizeof(buf), "CAN %s ID:%03lX Len:%u Data:", tag, (unsigned long)id, (unsigned)len);
+	for (uint8_t i = 0; i < len && n < (int)sizeof(buf) - 4; i++)
+	{
+		int m = snprintf(&buf[n], sizeof(buf) - n, " %02X", data[i]);
+		if (m < 0) break;
+		n += m;
+	}
+	if (n < (int)sizeof(buf) - 2)
+	{
+		buf[n++] = '\r';
+		buf[n++] = '\n';
+	}
+	HAL_UART_Transmit(&huart1, (uint8_t*)buf, (uint16_t)n, 100);
+}
+
+// DLC -> 数据长度(经典 CAN 0..8)
+static uint8_t usercan_dlc_to_len(uint32_t dlc)
+{
+	switch (dlc)
+	{
+		case FDCAN_DLC_BYTES_0: return 0;
+		case FDCAN_DLC_BYTES_1: return 1;
+		case FDCAN_DLC_BYTES_2: return 2;
+		case FDCAN_DLC_BYTES_3: return 3;
+		case FDCAN_DLC_BYTES_4: return 4;
+		case FDCAN_DLC_BYTES_5: return 5;
+		case FDCAN_DLC_BYTES_6: return 6;
+		case FDCAN_DLC_BYTES_7: return 7;
+		case FDCAN_DLC_BYTES_8: return 8;
+		default: return 8;
+	}
+}
 
 // 内部工具：根据长度获取DLC枚举值（经典CAN最大8字节）
 static uint32_t usercan_len_to_dlc(uint8_t len)
@@ -52,17 +91,44 @@ int UserCAN_SendStd(uint16_t id, const uint8_t* data, uint8_t len)
 	txHeader.FDFormat = FDCAN_CLASSIC_CAN;
 	txHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
 	txHeader.MessageMarker = 0;
-
 	if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &txHeader, (uint8_t*)data) != HAL_OK)
 	{
-		printf("CAN TX enqueue failed\r\n");
 		return -2;
 	}
 	g_can_tx_count++;
 	return 0;
 }
 
+float uint_to_float(int x_int, float x_min, float x_max, int bits)
+{
+	/* converts unsigned int to float, given range and number of bits */
+	float span = x_max - x_min;
+	float offset = x_min;
+	return ((float)x_int)*span/((float)((1<<bits)-1)) + offset;
+}
+
+int float_to_uint(float x_float, float x_min, float x_max, int bits)
+{
+	/* Converts a float to an unsigned int, given range and number of bits */
+	float span = x_max - x_min;
+	float offset = x_min;
+	return (int) ((x_float-offset)*((float)((1<<bits)-1))/span);
+}
+void UserCAN_SendPosition(uint16_t id, float pos_rad, float vel_rad_s)
+{
+	uint8_t data[8] = {0};
+	int u16 = float_to_uint(-pos_rad, -12.5f, 12.5f, 16);
+	int v16 = float_to_uint(-vel_rad_s, -30.0f, 30.0f, 12);
+	// 高字节放第2字节，低字节放第3字节（字节索引从0开始）
+	data[1] = (uint8_t)((u16 >> 8) & 0xFF);
+	data[2] = (uint8_t)(u16 & 0xFF);
+	data[3] = (uint8_t)((v16 >> 4) & 0xFF);
+	data[4] = (uint8_t)((v16 << 4)& 0xF0);
+	UserCAN_SendStd(id, data, 8);
+}
+
 // 接收回调：打印ID和数据（与之前 main.c 中的逻辑移植）
+extern float uq_output;
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
 	if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) != 0U)
@@ -71,32 +137,44 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 		uint8_t rxData[64];
 		if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &rxHeader, rxData) == HAL_OK)
 		{
-			uint8_t len = 0;
-			switch (rxHeader.DataLength)
+//		uint8_t rx_len = usercan_dlc_to_len(rxHeader.DataLength);
+//		// 串口打印 RX 帧
+//		usercan_uart_print_frame("RX", rxHeader.Identifier, rx_len, rxData);
+
+			// 仅当ID与本机ID一致，且长度为8字节时，进行使能检测与数据解包，并喂狗更新 lastRecvTime
+			if ((rxHeader.DataLength == FDCAN_DLC_BYTES_8) && (rxHeader.Identifier == LOCAL_CAN_ID))
 			{
-				case FDCAN_DLC_BYTES_0: len = 0; break;
-				case FDCAN_DLC_BYTES_1: len = 1; break;
-				case FDCAN_DLC_BYTES_2: len = 2; break;
-				case FDCAN_DLC_BYTES_3: len = 3; break;
-				case FDCAN_DLC_BYTES_4: len = 4; break;
-				case FDCAN_DLC_BYTES_5: len = 5; break;
-				case FDCAN_DLC_BYTES_6: len = 6; break;
-				case FDCAN_DLC_BYTES_7: len = 7; break;
-				case FDCAN_DLC_BYTES_8: len = 8; break;
-				default: len = 8; break; // 经典CAN最大8字节
+				// 检查是否为“使能包”：data[0..6]=0xFF, data[7]=0xFC
+				if (rxData[0]==0xFF && rxData[1]==0xFF && rxData[2]==0xFF && rxData[3]==0xFF &&
+				    rxData[4]==0xFF && rxData[5]==0xFF && rxData[6]==0xFF && rxData[7]==0xFC)
+				{
+					motor_enabled = 1;
+                    const char* msg = "ENABLE by CAN\r\n";
+                    HAL_UART_Transmit(&huart1, (uint8_t*)msg, (uint16_t)strlen(msg), 100);
+				}
+				// 失能包：data[0..6]=0xFF, data[7]=0xFD （可选）
+				if (rxData[0]==0xFF && rxData[1]==0xFF && rxData[2]==0xFF && rxData[3]==0xFF &&
+				    rxData[4]==0xFF && rxData[5]==0xFF && rxData[6]==0xFF && rxData[7]==0xFD)
+				{
+					motor_enabled = 0;
+                    const char* msg = "DISABLE by CAN\r\n";
+                    HAL_UART_Transmit(&huart1, (uint8_t*)msg, (uint16_t)strlen(msg), 100);
+				}
+				// 喂狗：记录最新接收时间
+				lastRecvTime = HAL_GetTick();
+
+//				// 解12位两补码定点数 -> 映射到[-10,10]
+				if(rxData[6]!=0xFF && (rxData[7]!=0xFD||rxData[7]==0xFC))
+				{
+					uint16_t raw12 = ((uint16_t)(rxData[6] & 0x0F) << 8) | rxData[7];
+					float value = uint_to_float(raw12, -10.0f, 10.0f, 12);
+					uq_output = value;
+					char line[64];
+					int n = snprintf(line, sizeof(line), "AMP:%.3f (raw12:%u)\r\n", value, (unsigned)raw12);
+					if (n > 0) HAL_UART_Transmit(&huart1, (uint8_t*)line, (uint16_t)n, 100);
+				}
 			}
-			g_can_rx_count++;
-			printf("CAN RX ID=0x%03lX LEN=%u DATA=", rxHeader.Identifier, (unsigned)len);
-			for (uint8_t i = 0; i < len; i++)
-			{
-				printf("%c(0x%02X) ", (rxData[i] >= 32 && rxData[i] <= 126) ? rxData[i] : '.', rxData[i]);
-			}
-			printf("\r\n");
 		}
 	}
 }
-
-// 可选：提供获取统计计数的接口（如需要可在 .h 中声明）
-uint32_t UserCAN_GetRxCount(void) { return g_can_rx_count; }
-uint32_t UserCAN_GetTxCount(void) { return g_can_tx_count; }
 

@@ -32,6 +32,7 @@ extern float speed;
 extern float filteredAngle;
 extern uint32_t lastRecvTime;
 extern Kalman angleFilter;
+extern volatile uint8_t motor_enabled; // 电机使能标志：0=失能，1=使能
 
 // 函数声明
 void Kalman_Init(Kalman* p, float T_Q, float T_R);
